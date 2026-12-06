@@ -1,7 +1,7 @@
 ﻿# XI · La Justicia — instalación en Windows.
 #   1. Revisa que estén Node.js y git.
 #   2. Instala los ganchos de git para TODOS tus repositorios (sirven en Visual Studio, Android Studio y la terminal).
-#   3. Guarda tu clave de Gemini (opcional).
+#   3. Te deja elegir Ollama (local) para los ganchos. La clave de Gemini ya no se guarda en archivos.
 #   4. Instala la extensión en VS Code y en Kiro si están.
 # Para quitarlo todo: Desinstalar.bat.
 
@@ -28,16 +28,15 @@ if ($anterior -and -not ($anterior -like "*justicia*")) {
 }
 node $motor instalar --global
 
-# 2) clave de Gemini
-$actual = $env:GEMINI_API_KEY
+# 2) motor del mensaje para los ganchos (fuera del editor no hay almacén seguro para la clave)
 $config = Join-Path $env:APPDATA "Justicia\config.json"
-if (-not $actual -and -not (Test-Path $config)) {
+if (-not $env:GEMINI_API_KEY -and -not (Test-Path $config)) {
     Write-Host ""
-    Write-Host "Pega tu clave de Gemini (aistudio.google.com → API keys) para que el mensaje lo escriba la IA."
-    Write-Host "Deja vacío para usar solo reglas simples. Se guarda en $config."
-    $segura = Read-Host "Clave de Gemini" -AsSecureString
-    $clave = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($segura))
-    if ($clave) { node $motor configurar $clave }
+    Write-Host "Los ganchos de git pueden escribir el mensaje con Ollama (local, gratis, nada sale de tu PC)."
+    Write-Host "Necesitas la app de Ollama y el modelo:  ollama pull qwen3.5:4b"
+    $r = Read-Host "¿Usar Ollama para los ganchos? (s/N)"
+    if ($r -match '^[sSyY]') { node $motor configurar proveedor=ollama }
+    else { Write-Host "Sin Ollama, los ganchos usan Gemini si defines la variable de entorno GEMINI_API_KEY; si no, reglas simples. La clave en la extensión se guarda cifrada (Ctrl+Shift+P → La Justicia: Configurar clave de Gemini)." }
 }
 
 # 3) extensión para VS Code y Kiro
