@@ -7,7 +7,10 @@
  *   node justicia.js gancho-mensaje <archivo> [origen]   lo usa el gancho prepare-commit-msg
  *   node justicia.js instalar [--global]     instala los ganchos en este repositorio (o en todos)
  *   node justicia.js desinstalar [--global]
- *   node justicia.js configurar <clave> [modelo]   guarda la clave de Gemini
+ *   node justicia.js configurar campo=valor ...   guarda ajustes (proveedor, modelo, ollamaUrl, ollamaModelo); nunca claves
+ *
+ * Motores: Gemini (por defecto; la clave viene de la variable GEMINI_API_KEY o del almacén seguro del editor)
+ * u Ollama local (sin clave, nada sale de tu PC).
  *
  * Lo usa también la extensión de VS Code / Kiro (require("./justicia.js")).
  * Sin dependencias: solo Node 18+ y git.
@@ -21,6 +24,10 @@ const path = require("path");
 
 const MODELO_POR_DEFECTO = "gemini-3.5-flash-lite";
 const MAX_DIFF = 30000; // caracteres de diff que se envían a Gemini
+const PROVEEDORES = ["gemini", "ollama"];
+const OLLAMA_URL_POR_DEFECTO = "http://localhost:11434";
+const OLLAMA_MODELO_POR_DEFECTO = "qwen3.5:4b";
+const OLLAMA_TIEMPO_MS = 180000; // Ollama en CPU puede tardar de 30 a 120 s
 
 // ---------------------------------------------------------------- git
 
@@ -214,13 +221,29 @@ function mensajePorReglas(cambios) {
   return tipo + alcance + ": " + que;
 }
 
+/** Texto del archivo de ajustes, sin secretos: { modelo, proveedor, ollamaUrl, ollamaModelo }. */
+function leerArchivoConfig() {
+  try {
+    const c = JSON.parse(fs.readFileSync(rutaConfig(), "utf8"));
+    return c && typeof c === "object" && !Array.isArray(c) ? c : {};
+  } catch (e) { return {}; }
+}
+
+/**
+ * Ajustes para el CLI y los ganchos de git (que corren fuera del editor y no pueden usar el almacén seguro).
+ * La clave de Gemini solo se toma de GEMINI_API_KEY; `claveHeredada` es la que algún archivo antiguo
+ * todavía trae (la extensión la mueve al almacén seguro y la borra del archivo).
+ */
 function leerConfig() {
-  const ruta = rutaConfig();
-  let c = {};
-  try { c = JSON.parse(fs.readFileSync(ruta, "utf8")); } catch (e) { /* sin archivo */ }
+  const c = leerArchivoConfig();
+  const proveedor = String(process.env.JUSTICIA_PROVEEDOR || c.proveedor || "gemini").toLowerCase();
   return {
-    clave: process.env.GEMINI_API_KEY || c.clave || "",
+    clave: process.env.GEMINI_API_KEY || (typeof c.clave === "string" ? c.clave : ""), // c.clave: archivo antiguo, aún se respeta
+    claveHeredada: typeof c.clave === "string" && c.clave ? c.clave : "",
     modelo: process.env.JUSTICIA_MODELO || c.modelo || MODELO_POR_DEFECTO,
+    proveedor: PROVEEDORES.includes(proveedor) ? proveedor : "gemini",
+    ollamaUrl: c.ollamaUrl || OLLAMA_URL_POR_DEFECTO,
+    ollamaModelo: c.ollamaModelo || OLLAMA_MODELO_POR_DEFECTO,
   };
 }
 
@@ -229,11 +252,68 @@ function rutaConfig() {
   return path.join(base, "Justicia", "config.json");
 }
 
-function guardarConfig(clave, modelo) {
+/** Guarda ajustes sin secretos (mezcla con lo que ya había). Nunca escribe `clave`. */
+function guardarConfig(campos) {
   const ruta = rutaConfig();
+  const nuevo = Object.assign(leerArchivoConfig(), campos || {});
+  delete nuevo.clave;
   fs.mkdirSync(path.dirname(ruta), { recursive: true });
-  fs.writeFileSync(ruta, JSON.stringify({ clave, modelo: modelo || MODELO_POR_DEFECTO }, null, 2));
+  fs.writeFileSync(ruta, JSON.stringify(nuevo, null, 2));
   return ruta;
+}
+
+/**
+ * Mueve la clave de Gemini del archivo de ajustes al almacén seguro del editor y la borra del archivo,
+ * conservando los demás campos. almacen = { leer: async () => clave|undefined, guardar: async (clave) => void }.
+ * Solo borra del archivo si la clave quedó de verdad en el almacén. Devuelve { migrada, motivo? }.
+ */
+async function migrarClaveAlmacenSeguro(almacen) {
+  const c = leerArchivoConfig();
+  if (typeof c.clave !== "string" || !c.clave) return { migrada: false };
+  try {
+    if (!(await almacen.leer())) await almacen.guardar(c.clave);
+    if ((await almacen.leer()) === undefined) return { migrada: false, motivo: "el almacén seguro no guardó la clave" };
+    delete c.clave;
+    fs.writeFileSync(rutaConfig(), JSON.stringify(c, null, 2));
+    return { migrada: true };
+  } catch (e) {
+    return { migrada: false, motivo: e.message };
+  }
+}
+
+// ---------------------------------------------------------------- Ollama
+
+/**
+ * Solo se permite Ollama en este mismo PC (http en localhost, 127.0.0.1 o [::1]):
+ * con otro host, tu diff saldría de tu equipo. Devuelve { ok, base } o { ok:false, motivo }.
+ */
+function validarUrlOllama(texto) {
+  let u;
+  try { u = new URL(String(texto || OLLAMA_URL_POR_DEFECTO).trim()); } catch (e) {
+    return { ok: false, motivo: "La dirección de Ollama no es válida. Usa algo como " + OLLAMA_URL_POR_DEFECTO + "." };
+  }
+  if (u.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname) || u.username || u.password) {
+    return { ok: false, motivo: "Por seguridad, Ollama solo se permite en este PC (http://localhost, 127.0.0.1 o [::1]): con otra dirección tu código saldría de tu equipo." };
+  }
+  return { ok: true, base: u.origin };
+}
+
+/** Arma (sin red) la petición a Ollama con el mismo prompt que Gemini: { ok, url, cuerpo } o { ok:false, motivo }. */
+function peticionOllama(cambios, o) {
+  const opts = o || {};
+  const v = validarUrlOllama(opts.url);
+  if (!v.ok) return v;
+  return {
+    ok: true,
+    url: v.base + "/api/chat",
+    cuerpo: {
+      model: opts.modelo || OLLAMA_MODELO_POR_DEFECTO,
+      stream: false,
+      think: false,
+      messages: [{ role: "user", content: instrucciones(cambios, opts.idioma) }],
+      options: { temperature: 0.2, num_predict: 400 },
+    },
+  };
 }
 
 function instrucciones(cambios, idioma) {
@@ -259,15 +339,47 @@ function limpiarRespuesta(t) {
   return (t || "").replace(/^```[a-z]*\n?|```$/gm, "").replace(/^["'«]|["'»]$/g, "").trim();
 }
 
+/** Pide el mensaje a Ollama (local). Si falla, devuelve el de reglas y el motivo. */
+async function sugerirConOllama(cambios, o, respaldo) {
+  const reglas = (aviso) => ({ mensaje: respaldo, fuente: "reglas", aviso: aviso + ": mensaje armado con reglas." });
+  const p = peticionOllama(cambios, { url: o.ollamaUrl, modelo: o.ollamaModelo, idioma: o.idioma });
+  if (!p.ok) return reglas(p.motivo.replace(/\.$/, ""));
+  const hacerFetch = o.fetch || globalThis.fetch;
+  const control = new AbortController();
+  const reloj = setTimeout(() => control.abort(), o.tiempoMs || OLLAMA_TIEMPO_MS);
+  try {
+    const r = await hacerFetch(p.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(p.cuerpo),
+      signal: control.signal,
+    });
+    if (!r.ok) {
+      return reglas(r.status === 404 ? "Ollama no tiene el modelo «" + p.cuerpo.model + "» (instálalo con: ollama pull " + p.cuerpo.model + ")" : "Ollama respondió " + r.status);
+    }
+    const j = await r.json();
+    const texto = limpiarRespuesta(j && j.message && j.message.content);
+    if (!texto) return reglas("Ollama no devolvió texto");
+    return { mensaje: texto, fuente: "ollama", aviso: null };
+  } catch (e) {
+    if (e && e.name === "AbortError") return reglas("Ollama tardó demasiado en responder (más de " + Math.round((o.tiempoMs || OLLAMA_TIEMPO_MS) / 1000) + " s)");
+    return reglas("Ollama no responde: abre la app de Ollama y vuelve a intentarlo");
+  } finally {
+    clearTimeout(reloj);
+  }
+}
+
 /**
- * Pide el mensaje a Gemini. opciones: { clave, modelo, idioma, fetch } (fetch se puede inyectar para pruebas).
+ * Pide el mensaje al motor elegido. opciones: { proveedor: "gemini"|"ollama", clave, modelo, ollamaUrl, ollamaModelo,
+ * idioma, tiempoMs, fetch } (fetch se puede inyectar para pruebas).
  * Si no hay clave o falla, devuelve el mensaje por reglas y el motivo.
  */
 async function sugerirMensaje(cambios, opciones) {
   const o = opciones || {};
   const respaldo = mensajePorReglas(cambios);
   if (!cambios.archivos.length) return { mensaje: "", fuente: "nada", aviso: "No hay cambios en staging." };
-  if (!o.clave) return { mensaje: respaldo, fuente: "reglas", aviso: "Sin clave de Gemini: mensaje armado con reglas." };
+  if (o.proveedor === "ollama") return sugerirConOllama(cambios, o, respaldo);
+  if (!o.clave) return { mensaje: respaldo, fuente: "reglas", aviso: "Sin clave de Gemini (usa la variable GEMINI_API_KEY, o Ollama: proveedor=ollama): mensaje armado con reglas." };
   const hacerFetch = o.fetch || globalThis.fetch;
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(o.modelo || MODELO_POR_DEFECTO) + ":generateContent";
   try {
@@ -398,7 +510,7 @@ async function principal(args) {
     const cambios = cambiosEnStaging(cwd);
     const r = await sugerirMensaje(cambios, conf);
     const avisos = revisar(cambios);
-    const notas = ["# ⚖ Mensaje sugerido por La Justicia (" + (r.fuente === "gemini" ? "Gemini" : "reglas") + "). Edítalo si quieres."];
+    const notas = ["# ⚖ Mensaje sugerido por La Justicia (" + (r.fuente === "gemini" ? "Gemini" : r.fuente === "ollama" ? "Ollama" : "reglas") + "). Edítalo si quieres."];
     if (r.aviso) notas.push("# " + r.aviso);
     for (const a of avisos) notas.push("# " + ICONO[a.gravedad] + " " + a.archivo + (a.linea ? ":" + a.linea : "") + " — " + a.mensaje);
     fs.writeFileSync(archivo, r.mensaje + "\n\n" + notas.join("\n") + "\n" + actual);
@@ -416,24 +528,37 @@ async function principal(args) {
     return 0;
   }
   if (cmd === "configurar") {
-    if (!args[1]) { console.log("Uso: node justicia.js configurar <clave-de-gemini> [modelo]"); return 1; }
-    console.log("⚖  Clave guardada en " + guardarConfig(args[1], args[2]));
+    const campos = {};
+    for (const a of args.slice(1)) {
+      const m = /^(proveedor|modelo|ollamaUrl|ollamaModelo)=(.+)$/.exec(a);
+      if (!m) {
+        console.log("Uso: node justicia.js configurar proveedor=ollama [ollamaModelo=" + OLLAMA_MODELO_POR_DEFECTO + "] [ollamaUrl=" + OLLAMA_URL_POR_DEFECTO + "] [modelo=" + MODELO_POR_DEFECTO + "]");
+        console.log("La clave de Gemini ya no se guarda en un archivo: ponla en la variable de entorno GEMINI_API_KEY, o en la extensión (almacén seguro), o usa Ollama.");
+        return 1;
+      }
+      campos[m[1]] = m[2];
+    }
+    if (!Object.keys(campos).length) { console.log("Nada que guardar. Ejemplo: node justicia.js configurar proveedor=ollama"); return 1; }
+    if (campos.proveedor && !PROVEEDORES.includes(campos.proveedor)) { console.log("proveedor debe ser gemini u ollama."); return 1; }
+    if (campos.ollamaUrl) { const v = validarUrlOllama(campos.ollamaUrl); if (!v.ok) { console.log(v.motivo); return 1; } }
+    console.log("⚖  Ajustes guardados en " + guardarConfig(campos));
     return 0;
   }
   console.log([
     "XI · La Justicia — revisa lo que vas a subir y propone el mensaje del commit",
     "",
     "  node justicia.js revisar                avisos sobre lo que está en staging",
-    "  node justicia.js sugerir [--copiar]     mensaje sugerido (Gemini si hay clave)",
+    "  node justicia.js sugerir [--copiar]     mensaje sugerido (Gemini con GEMINI_API_KEY, u Ollama)",
     "  node justicia.js instalar [--global]    ganchos de git en este repositorio (o en todos)",
     "  node justicia.js desinstalar [--global]",
-    "  node justicia.js configurar <clave> [modelo]",
+    "  node justicia.js configurar proveedor=ollama [ollamaModelo=… ollamaUrl=… modelo=…]",
   ].join("\n"));
   return 0;
 }
 
-module.exports = { usarGit, cambiosEnStaging, revisar, ocultarSecretos, mensajePorReglas, sugerirMensaje, leerConfig, guardarConfig,
-  instalar, desinstalar, textoAvisos, raizRepo, MODELO_POR_DEFECTO };
+module.exports = { usarGit, cambiosEnStaging, revisar, ocultarSecretos, mensajePorReglas, sugerirMensaje, leerConfig, leerArchivoConfig, guardarConfig,
+  migrarClaveAlmacenSeguro, validarUrlOllama, peticionOllama, instalar, desinstalar, textoAvisos, raizRepo, rutaConfig, MODELO_POR_DEFECTO,
+  OLLAMA_URL_POR_DEFECTO, OLLAMA_MODELO_POR_DEFECTO };
 
 if (require.main === module) {
   principal(process.argv.slice(2)).then((c) => process.exit(c), (e) => {

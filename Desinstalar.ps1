@@ -1,5 +1,5 @@
 ﻿# Quita los ganchos globales de La Justicia y la extensión de VS Code / Kiro.
-# Tu clave queda en %APPDATA%\Justicia\config.json: bórrala a mano si quieres.
+# Tus ajustes quedan en %APPDATA%\Justicia\config.json (sin claves): bórralo a mano si quieres.
 
 $motor = Join-Path $PSScriptRoot "nucleo\justicia.js"
 if (Get-Command node -ErrorAction SilentlyContinue) { node $motor desinstalar --global }

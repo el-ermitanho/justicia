@@ -5,6 +5,15 @@ Visual Studio usa git por debajo, así que **los ganchos ya funcionan ahí** ape
 - **Avisos:** en cada commit, La Justicia revisa lo que subes. Los avisos aparecen en **Ver → Salida → «Control de código fuente - Git»**. Nunca bloquea.
 - **Mensaje sugerido:** Visual Studio pide escribir el mensaje antes del commit, así que el gancho no puede llenarlo. Para eso agrega este botón (una sola vez):
 
+## Motor del mensaje: Ollama o Gemini
+
+Los ganchos corren fuera del editor, así que **no pueden usar el almacén seguro** de VS Code. Tienes dos opciones:
+
+- **Ollama (recomendado, sin clave):** `ollama pull qwen3.5:4b`, deja la app de Ollama abierta y ejecuta una vez `node nucleo\justicia.js configurar proveedor=ollama`. Solo funciona con Ollama en este PC.
+- **Gemini:** define la variable de entorno de usuario `GEMINI_API_KEY` (Configuración de Windows → Variables de entorno) y **reinicia Visual Studio** para que la herede. La clave ya no se guarda en `config.json`.
+
+Sin ninguna de las dos, el mensaje se arma con reglas simples.
+
 ## Botón «La Justicia: sugerir mensaje»
 
 1. **Herramientas → Herramientas externas… → Agregar**.

@@ -12,7 +12,31 @@ Antes de cada commit, La Justicia revisa **lo que vas a subir** y te **propone e
 | ▲ revisar | Carpetas generadas (`build/`, `bin/`, `obj/`, `node_modules/`, `.gradle/`…), binarios (`.apk`, `.exe`, `.dll`, `.zip`…), archivos de más de 5 MB |
 | • para saber | `console.log`, `debugger`, `print(`, `Log.d`, `System.out.println`, `Debug.WriteLine`…, y `TODO`/`FIXME` nuevos |
 
-**El mensaje** lo escribe **Gemini** en formato *Conventional Commits* (`feat(app): agrega …`), en español. Antes de enviar el diff, La Justicia **tapa las claves** que encuentre. Sin clave de Gemini (o si se acaba el cupo gratuito) arma un mensaje con reglas simples.
+**El mensaje** lo escribe **Gemini** (por defecto) u **Ollama** (local) en formato *Conventional Commits* (`feat(app): agrega …`), en español. Antes de enviar el diff, La Justicia **tapa las claves** que encuentre. Sin motor disponible (sin clave de Gemini, sin cupo gratuito o con Ollama apagado) arma un mensaje con reglas simples.
+
+## Elegir el motor: Gemini u Ollama
+
+| | Gemini (por defecto) | Ollama |
+|---|---|---|
+| Dónde corre | En la nube de Google | En tu PC: **nada sale de tu equipo** |
+| Costo | Gratis con cupo | Gratis |
+| Clave | Sí | No |
+| Velocidad | Segundos | En CPU puede tardar de 30 a 120 s |
+
+**Usar Ollama:**
+
+1. Instala [Ollama](https://ollama.com) y descarga el modelo: `ollama pull qwen3.5:4b`.
+2. Deja la app de Ollama abierta.
+3. En VS Code / Kiro: **Ajustes → La Justicia → Proveedor → `ollama`** (`justicia.proveedor`). Opcionales: `justicia.ollamaModelo` (por defecto `qwen3.5:4b`) y `justicia.ollamaUrl` (por defecto `http://localhost:11434`).
+4. Para los ganchos de git (Visual Studio, terminal): `node nucleo/justicia.js configurar proveedor=ollama` (también acepta `ollamaModelo=…` y `ollamaUrl=…`).
+
+Por seguridad, `ollamaUrl` solo puede apuntar a **este PC** (`localhost`, `127.0.0.1` o `[::1]`, con `http`). Con otra dirección se rechaza, porque tu código saldría de tu equipo. Si Ollama no responde, verás «abre la app de Ollama» y el mensaje se arma con reglas.
+
+## Dónde se guarda la clave de Gemini
+
+- **VS Code / Kiro:** solo en el **almacén seguro del editor** (*Ctrl+Shift+P → La Justicia: Configurar clave de Gemini*). Ya no se escribe en ningún archivo.
+- **Ganchos de git y terminal** (corren fuera del editor y no pueden usar ese almacén): la variable de entorno `GEMINI_API_KEY`, o Ollama.
+- Si una versión anterior dejó la clave en `%APPDATA%\Justicia\config.json`, la extensión (0.2.0) la pasa sola al almacén seguro, la quita del archivo y te avisa una vez. Ese archivo ahora solo guarda ajustes sin secretos (`modelo`, `proveedor`, `ollamaUrl`, `ollamaModelo`).
 
 ## Dónde funciona
 
@@ -27,11 +51,11 @@ Antes de cada commit, La Justicia revisa **lo que vas a subir** y te **propone e
 1. Necesitas **Node.js** y **git** (`winget install OpenJS.NodeJS.LTS` y `winget install Git.Git`).
 2. Doble clic en **`Instalar.bat`**:
    - instala los ganchos de git para **todos tus repositorios**,
-   - te pide la **clave de Gemini** (opcional; se guarda en `%APPDATA%\Justicia\config.json`),
+   - te pregunta si quieres usar **Ollama** para los ganchos (la clave de Gemini ya no se guarda en archivos: ver arriba),
    - instala la extensión en **VS Code** y **Kiro** si los encuentra.
 3. Si no encontró VS Code o Kiro: en el editor, **Extensiones → ··· → Instalar desde VSIX…** → `dist\la-justicia-0.1.0.vsix`.
 
-En la extensión, la clave también se puede poner con **Ctrl+Shift+P → La Justicia: Configurar clave de Gemini** (queda cifrada en el editor).
+En la extensión, la clave de Gemini se pone con **Ctrl+Shift+P → La Justicia: Configurar clave de Gemini** (queda cifrada en el editor).
 
 Quitarlo: **`Desinstalar.bat`**.
 
@@ -43,21 +67,21 @@ Quitarlo: **`Desinstalar.bat`**.
 node nucleo/justicia.js revisar              avisos sobre lo que está en staging
 node nucleo/justicia.js sugerir --copiar     mensaje sugerido, copiado al portapapeles
 node nucleo/justicia.js instalar [--global]  ganchos en este repositorio (o en todos)
-node nucleo/justicia.js configurar <clave>   guarda la clave de Gemini
+node nucleo/justicia.js configurar proveedor=ollama   guarda ajustes (sin claves)
 ```
 
 ## Código
 
 | Ruta | Qué es |
 |---|---|
-| `nucleo/justicia.js` | El motor: lee el staging, reglas de aviso, mensaje con Gemini o reglas, ganchos. Sin dependencias. |
-| `vscode/` | La extensión para VS Code y Kiro (usa una copia del motor). |
+| `nucleo/justicia.js` | El motor: lee el staging, reglas de aviso, mensaje con Gemini, Ollama o reglas, ganchos. Sin dependencias. |
+| `vscode/` | La extensión para VS Code y Kiro. Usa una **copia** del motor: tras tocar `nucleo/justicia.js`, ejecuta `cp nucleo/justicia.js vscode/justicia.js` (en Windows: `copy nucleo\justicia.js vscode\justicia.js`). |
 | `visual-studio/LEEME.md` | Cómo usarla en Visual Studio y cómo instalar Visual Studio. |
 | `pruebas/justicia.test.js` | Pruebas con repositorios de git reales: `node pruebas/justicia.test.js`. |
 | `dist/` | La extensión empaquetada (`.vsix`). |
 
 ## Estado
 
-Primera versión (5 nov 2026). Probado: 33 comprobaciones con repositorios de git reales (avisos, mensajes, ganchos con commits de verdad; Gemini simulado) y la extensión con un VS Code simulado. Falta la prueba en tu PC con Gemini real, VS Code, Kiro y Visual Studio.
+Versión 0.2.0 (6 dic 2026): clave de Gemini solo en almacén seguro y Ollama opcional. Probado: 78 comprobaciones con repositorios de git reales (avisos, mensajes, ganchos con commits de verdad; Gemini y Ollama simulados, incluido un Ollama falso en localhost para el gancho). Falta la prueba en tu PC con Gemini real, Ollama real, VS Code, Kiro y Visual Studio. El paquete `dist/*.vsix` sigue siendo el 0.1.0 hasta que lo vuelvas a empaquetar (`vsce package` dentro de `vscode/`).
 
 Ilustraciones propias en estilo duotono · azul noche `#1f2a5c` y durazno `#f4a582`.

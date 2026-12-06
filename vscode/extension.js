@@ -19,6 +19,7 @@ async function activate(context) {
   barra = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   barra.command = "justicia.sugerir";
   context.subscriptions.push(diagnosticos, salida, barra);
+  await migrarClaveVieja(context);
 
   context.subscriptions.push(
     vscode.commands.registerCommand("justicia.sugerir", (scm) => sugerir(context, scm)),
@@ -122,8 +123,36 @@ function revisarYMostrar(repo, mostrarResumen) {
 
 // ---------- mensaje sugerido ----------
 
+/** La clave de Gemini vive solo en el almacén seguro (o en GEMINI_API_KEY si tú la pones). Nunca se lee de config.json. */
 async function claveGemini(context) {
-  return (await context.secrets.get(CLAVE_SECRETA)) || J.leerConfig().clave || "";
+  return (await context.secrets.get(CLAVE_SECRETA)) || process.env.GEMINI_API_KEY || "";
+}
+
+/** Si una versión anterior dejó la clave en config.json, la pasa al almacén seguro y la borra del archivo (sin tocar los demás campos). */
+async function migrarClaveVieja(context) {
+  const r = await J.migrarClaveAlmacenSeguro({
+    leer: () => context.secrets.get(CLAVE_SECRETA),
+    guardar: (clave) => context.secrets.store(CLAVE_SECRETA, clave),
+  });
+  if (r.migrada) {
+    vscode.window.showInformationMessage("⚖ La Justicia: tu clave de Gemini estaba en un archivo de texto (" + J.rutaConfig() +
+      "). La pasé al almacén seguro del editor y la quité del archivo. Los ganchos de git (Visual Studio, terminal) ya no la leen de ahí: " +
+      "usa la variable GEMINI_API_KEY o Ollama (proveedor=ollama).");
+  } else if (r.motivo) {
+    salida.appendLine("No pude mover la clave al almacén seguro: " + r.motivo + " (se deja el archivo como estaba).");
+  }
+}
+
+/** Motor elegido en los ajustes del editor. */
+function motor() {
+  const c = config();
+  return {
+    proveedor: c.get("proveedor") === "ollama" ? "ollama" : "gemini",
+    modelo: c.get("modelo") || J.MODELO_POR_DEFECTO,
+    ollamaUrl: c.get("ollamaUrl") || J.OLLAMA_URL_POR_DEFECTO,
+    ollamaModelo: c.get("ollamaModelo") || J.OLLAMA_MODELO_POR_DEFECTO,
+    idioma: c.get("idioma") || "español",
+  };
 }
 
 async function sugerir(context, scm) {
@@ -134,14 +163,18 @@ async function sugerir(context, scm) {
     vscode.window.showInformationMessage("No hay cambios en staging. Agrega archivos (+) y vuelve a pulsar ⚖.");
     return;
   }
-  const clave = await claveGemini(context);
-  if (!clave) {
-    const b = await vscode.window.showInformationMessage("Sin clave de Gemini el mensaje se arma con reglas simples. ¿Configurar la clave?", "Configurar", "Seguir sin clave");
-    if (b === "Configurar") { await configurarClave(context); return sugerir(context, scm); }
+  const m = motor();
+  let clave = "";
+  if (m.proveedor === "gemini") {
+    clave = await claveGemini(context);
+    if (!clave) {
+      const b = await vscode.window.showInformationMessage("Sin clave de Gemini el mensaje se arma con reglas simples. ¿Configurar la clave?", "Configurar", "Seguir sin clave");
+      if (b === "Configurar") { await configurarClave(context); return sugerir(context, scm); }
+    }
   }
   const res = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.SourceControl, title: "La Justicia" },
-    () => J.sugerirMensaje(r.cambios, { clave, modelo: config().get("modelo") || J.MODELO_POR_DEFECTO, idioma: config().get("idioma") || "español" })
+    { location: vscode.ProgressLocation.SourceControl, title: m.proveedor === "ollama" ? "La Justicia (Ollama, puede tardar)" : "La Justicia" },
+    () => J.sugerirMensaje(r.cambios, Object.assign({ clave }, m))
   );
   if (res.aviso) vscode.window.setStatusBarMessage("⚖ " + res.aviso, 6000);
   if (!res.mensaje) return;
@@ -168,12 +201,8 @@ async function configurarClave(context) {
   if (clave === undefined) return;
   if (!clave.trim()) { await context.secrets.delete(CLAVE_SECRETA); vscode.window.showInformationMessage("Clave de Gemini borrada."); return; }
   await context.secrets.store(CLAVE_SECRETA, clave.trim());
-  const b = await vscode.window.showInformationMessage("Clave guardada. ¿Usarla también en los ganchos de git (Visual Studio, terminal)?",
-    "Sí, también", "Solo en el editor");
-  if (b === "Sí, también") {
-    const ruta = J.guardarConfig(clave.trim(), config().get("modelo"));
-    vscode.window.showInformationMessage("También quedó en " + ruta + " para los ganchos de git.");
-  }
+  vscode.window.showInformationMessage("Clave guardada en el almacén seguro del editor. Los ganchos de git (Visual Studio, terminal) no pueden usarla: " +
+    "para ellos define la variable de entorno GEMINI_API_KEY o usa Ollama.");
 }
 
 async function instalarGanchos(repo) {
