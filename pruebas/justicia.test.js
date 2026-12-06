@@ -149,6 +149,21 @@ function repo() {
     fetch: (url, op) => new Promise((_, rechazar) => op.signal.addEventListener("abort", () => rechazar(Object.assign(new Error("abortado"), { name: "AbortError" })))) });
   check(o6.fuente === "reglas" && /tardó demasiado/.test(o6.aviso), "tiempo agotado → reglas");
 
+  check(pedidoO.op.redirect === "error", "Ollama: redirect:\"error\" (un 3xx no lleva el diff a otro host)");
+  const o7 = await J.sugerirMensaje(J.cambiosEnStaging(l.dir), { proveedor: "ollama", fetch: async () => { throw new TypeError("redirect mode is set to error"); } });
+  check(o7.fuente === "reglas", "una redirección se trata como fallo → reglas");
+
+  // ---------- sin IA ----------
+  let llamadoIA = false;
+  const fetchEspia = async () => { llamadoIA = true; return fetchOk(); };
+  const s1 = await J.sugerirMensaje(J.cambiosEnStaging(l.dir), { proveedor: "reglas", clave: "X", fetch: fetchEspia });
+  check(!llamadoIA && s1.fuente === "reglas" && s1.mensaje && s1.aviso === null, "proveedor=reglas: sin IA y sin llamadas");
+  process.env.JUSTICIA_SIN_IA = "1";
+  const s2 = await J.sugerirMensaje(J.cambiosEnStaging(l.dir), { proveedor: "ollama", clave: "X", fetch: fetchEspia });
+  delete process.env.JUSTICIA_SIN_IA;
+  check(!llamadoIA && s2.fuente === "reglas", "JUSTICIA_SIN_IA=1: sin IA aunque haya proveedor");
+  check(J.OLLAMA_TIEMPO_GANCHO_MS === 30000, "tiempo de los ganchos: 30 s");
+
   // ---------- clave solo en almacén seguro: config.json ----------
   const appdata = fs.mkdtempSync(path.join(os.tmpdir(), "justicia-cfg-"));
   const appdataAntes = process.env.APPDATA, envAntes = { k: process.env.GEMINI_API_KEY, p: process.env.JUSTICIA_PROVEEDOR };
@@ -164,10 +179,58 @@ function repo() {
   check(!("clave" in trasMigrar) && !fs.readFileSync(cfgRuta, "utf8").includes("CLAVE-VIEJA"), "la clave ya no está en config.json");
   check(trasMigrar.modelo === "gemini-x" && trasMigrar.proveedor === "ollama" && trasMigrar.ollamaModelo === "m:1b", "se conservan los demás campos");
   check((await J.migrarClaveAlmacenSeguro(almacen)).migrada === false, "segunda vez: no hay nada que migrar (el aviso sale una sola vez)");
-  // si ya había otra clave en el almacén, se respeta y aun así se limpia el archivo
+  // si ya había una clave DISTINTA en el almacén: no se pisa ni se borra nada, se avisa del conflicto
   fs.writeFileSync(cfgRuta, JSON.stringify({ clave: "OTRA", modelo: "m" }));
   guardado.k = "YA-ESTABA";
-  check((await J.migrarClaveAlmacenSeguro(almacen)).migrada && guardado.k === "YA-ESTABA" && !("clave" in J.leerArchivoConfig()), "no pisa la clave que ya estaba en el almacén");
+  const mc = await J.migrarClaveAlmacenSeguro(almacen);
+  check(!mc.migrada && mc.conflicto && guardado.k === "YA-ESTABA" && J.leerArchivoConfig().clave === "OTRA", "clave distinta en el almacén: se conservan las dos y se avisa");
+  check(!JSON.stringify(mc).includes("OTRA") && !JSON.stringify(mc).includes("YA-ESTABA"), "el aviso de conflicto no incluye ninguna clave");
+  // misma clave en los dos sitios: se limpia el archivo
+  fs.writeFileSync(cfgRuta, JSON.stringify({ clave: "IGUAL", modelo: "m" }));
+  guardado.k = "IGUAL";
+  check((await J.migrarClaveAlmacenSeguro(almacen)).migrada && !("clave" in J.leerArchivoConfig()), "misma clave en el almacén: se limpia el archivo");
+  // un almacén que dice guardar pero devuelve otra cosa: no se borra
+  fs.writeFileSync(cfgRuta, JSON.stringify({ clave: "SE-QUEDA-2", modelo: "m" }));
+  const mentiroso = await J.migrarClaveAlmacenSeguro({ leer: async () => undefined, guardar: async () => {} });
+  check(!mentiroso.migrada && J.leerArchivoConfig().clave === "SE-QUEDA-2", "si leer() no devuelve la misma clave, no se borra del JSON");
+  const mentiroso2 = await J.migrarClaveAlmacenSeguro({ leer: (() => { let n = 0; return async () => (n++ === 0 ? undefined : "OTRA-COSA"); })(), guardar: async () => {} });
+  check(!mentiroso2.migrada && J.leerArchivoConfig().clave === "SE-QUEDA-2", "si leer() devuelve una clave distinta tras guardar, no se borra");
+  // BOM UTF-8 (PowerShell 5): se lee, se migra y se conservan los demás campos
+  fs.writeFileSync(cfgRuta, "\uFEFF" + JSON.stringify({ clave: "CON-BOM", modelo: "mb", proveedor: "ollama" }));
+  check(J.leerArchivoConfig().modelo === "mb", "config.json con BOM se lee");
+  guardado.k = undefined;
+  check((await J.migrarClaveAlmacenSeguro(almacen)).migrada && guardado.k === "CON-BOM" && J.leerArchivoConfig().proveedor === "ollama" && !("clave" in J.leerArchivoConfig()), "con BOM: migra y conserva los demás campos");
+  fs.writeFileSync(cfgRuta, "\uFEFF" + JSON.stringify({ modelo: "mb", proveedor: "ollama" }));
+  J.guardarConfig({ ollamaModelo: "z:1b" });
+  const trasBom = J.leerArchivoConfig();
+  check(trasBom.modelo === "mb" && trasBom.proveedor === "ollama" && trasBom.ollamaModelo === "z:1b", "con BOM, guardarConfig no borra los demás campos");
+  // archivo corrupto: no se sobrescribe y se avisa
+  fs.writeFileSync(cfgRuta, "{ esto no es json, \"clave\": \"ENCERRADA\"");
+  const corrupto = fs.readFileSync(cfgRuta, "utf8");
+  let lanzo = "";
+  try { J.guardarConfig({ proveedor: "ollama" }); } catch (e) { lanzo = e.message; }
+  check(/no es un JSON válido/.test(lanzo) && fs.readFileSync(cfgRuta, "utf8") === corrupto, "guardarConfig no sobrescribe un archivo corrupto y avisa");
+  check(!lanzo.includes("ENCERRADA"), "el aviso de archivo corrupto no muestra su contenido");
+  const mcor = await J.migrarClaveAlmacenSeguro(almacen);
+  check(!mcor.migrada && /no es un JSON válido/.test(mcor.motivo) && fs.readFileSync(cfgRuta, "utf8") === corrupto, "migración con archivo corrupto: avisa y no toca nada");
+  fs.writeFileSync(cfgRuta, "  \n");
+  check(J.leerArchivoConfigEstricto().error === null, "archivo vacío no es un error");
+  // escritura atómica: sin temporales sobrantes
+  fs.writeFileSync(cfgRuta, JSON.stringify({ modelo: "m" }));
+  J.guardarConfig({ proveedor: "ollama" });
+  check(fs.readdirSync(path.dirname(cfgRuta)).every((n) => !n.endsWith(".tmp")), "no quedan archivos temporales");
+  check(JSON.parse(fs.readFileSync(cfgRuta, "utf8")).proveedor === "ollama", "escritura atómica guarda el contenido");
+  {
+    // si falla el renombrado (ruta es una carpeta), el original sigue intacto y se limpia el temporal
+    const carpeta = fs.mkdtempSync(path.join(os.tmpdir(), "justicia-at-"));
+    process.env.APPDATA = carpeta;
+    fs.mkdirSync(J.rutaConfig(), { recursive: true }); // config.json es una carpeta: el rename falla
+    let falla = false;
+    try { J.guardarConfig({ proveedor: "ollama" }); } catch (e) { falla = true; }
+    check(falla && fs.readdirSync(path.dirname(J.rutaConfig())).every((n) => !n.endsWith(".tmp")), "si falla el renombrado se limpia el temporal");
+    process.env.APPDATA = appdata;
+    fs.rmSync(carpeta, { recursive: true, force: true });
+  }
   // si el almacén falla, NO se borra nada
   fs.writeFileSync(cfgRuta, JSON.stringify({ clave: "SE-QUEDA", modelo: "m" }));
   const roto = await J.migrarClaveAlmacenSeguro({ leer: async () => undefined, guardar: async () => { throw new Error("sin llavero"); } });
@@ -197,6 +260,22 @@ function repo() {
   check(cc1.status === 1 && !cc1.stdout.includes("yyyy") && !fs.readFileSync(cfgRuta, "utf8").includes("yyyy"), "configurar <clave> se rechaza y no la escribe ni la repite");
   check(cli("configurar", "proveedor=ollama", "ollamaModelo=qwen3.5:4b").status === 0 && J.leerArchivoConfig().proveedor === "ollama", "configurar proveedor=ollama");
   check(cli("configurar", "ollamaUrl=http://servidor-ajeno:11434").status === 1 && !J.leerArchivoConfig().ollamaUrl, "configurar rechaza un host ajeno");
+  check(cli("configurar", "proveedor=reglas").status === 0 && J.leerConfig().proveedor === "reglas", "configurar proveedor=reglas es válido");
+  check(cli("configurar", "proveedor=otro").status === 1, "configurar rechaza un proveedor desconocido");
+  fs.writeFileSync(cfgRuta, "{ roto");
+  const ccor = cli("configurar", "proveedor=ollama");
+  check(ccor.status === 1 && /no es un JSON válido/.test(ccor.stdout) && fs.readFileSync(cfgRuta, "utf8") === "{ roto", "CLI: archivo corrupto → mensaje claro y no lo pisa");
+  // aviso por clave heredada en texto plano (sin mostrar la clave)
+  fs.writeFileSync(cfgRuta, JSON.stringify({ clave: "HEREDADA-SECRETA", modelo: "m" }));
+  const cl2 = repo(); // sin cambios en staging: no se llega a llamar a Gemini
+  const envCli = Object.assign({}, process.env, { APPDATA: appdata, GEMINI_API_KEY: "" });
+  const sug = spawnSync(process.execPath, [path.join(__dirname, "..", "nucleo", "justicia.js"), "sugerir"], { cwd: cl2.dir, encoding: "utf8", env: Object.assign(envCli, { JUSTICIA_SIN_IA: "" }) });
+  check(/sigue en texto plano/.test(sug.stderr) && /GEMINI_API_KEY u Ollama/.test(sug.stderr), "el CLI avisa si la clave sigue en texto plano");
+  check(!sug.stderr.includes("HEREDADA-SECRETA") && !sug.stdout.includes("HEREDADA-SECRETA"), "el aviso no muestra la clave");
+  const sug2 = spawnSync(process.execPath, [path.join(__dirname, "..", "nucleo", "justicia.js"), "sugerir"], { cwd: cl2.dir, encoding: "utf8", env: Object.assign({}, envCli, { GEMINI_API_KEY: "DE-ENTORNO" }) });
+  check(!/sigue en texto plano/.test(sug2.stderr), "con GEMINI_API_KEY no hay aviso");
+  fs.rmSync(cl2.dir, { recursive: true, force: true });
+  fs.writeFileSync(cfgRuta, "{}");
 
   // ---------- gancho de verdad con un Ollama simulado en localhost ----------
   let cuerpoRecibido = null;

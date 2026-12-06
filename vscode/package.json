@@ -30,7 +30,7 @@
     "configuration": {
       "title": "La Justicia",
       "properties": {
-        "justicia.proveedor": { "type": "string", "enum": ["gemini", "ollama"], "default": "gemini", "description": "Quién escribe el mensaje: Gemini (necesita clave) u Ollama (local, gratis, nada sale de tu PC).", "enumDescriptions": ["Gemini en la nube (clave guardada en el almacén seguro del editor)", "Ollama en este PC (sin clave)"] },
+        "justicia.proveedor": { "type": "string", "enum": ["gemini", "ollama", "reglas"], "default": "gemini", "description": "Quién escribe el mensaje: Gemini (necesita clave), Ollama (local, gratis, nada sale de tu PC) o reglas (sin IA).", "enumDescriptions": ["Gemini en la nube (clave guardada en el almacén seguro del editor)", "Ollama en este PC (sin clave)", "Solo reglas simples, sin IA"] },
         "justicia.modelo": { "type": "string", "default": "gemini-3.5-flash-lite", "description": "Modelo de Gemini para escribir el mensaje." },
         "justicia.ollamaUrl": { "type": "string", "default": "http://localhost:11434", "description": "Dirección de Ollama. Solo se permite este PC: http://localhost, http://127.0.0.1 o http://[::1]." },
         "justicia.ollamaModelo": { "type": "string", "default": "qwen3.5:4b", "description": "Modelo de Ollama. Instálalo antes con: ollama pull qwen3.5:4b" },

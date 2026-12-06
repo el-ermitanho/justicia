@@ -9,7 +9,7 @@ Nunca bloquea el commit: solo avisa. Antes de enviar el diff a Gemini, tapa las 
 
 Comandos (Ctrl+Shift+P → «La Justicia»): *Revisar y sugerir mensaje*, *Solo revisar*, *Configurar clave de Gemini* (se guarda cifrada) e *Instalar ganchos de git* (para que también funcione desde Visual Studio y la terminal).
 
-**Ollama:** instala el modelo con `ollama pull qwen3.5:4b`, deja la app abierta y pon `justicia.proveedor` en `ollama`. Ajustes opcionales: `justicia.ollamaModelo` y `justicia.ollamaUrl` (solo se permite este PC: `localhost`, `127.0.0.1` o `[::1]`). En CPU puede tardar de 30 a 120 s.
+**Ollama:** instala el modelo con `ollama pull qwen3.5:4b`, deja la app abierta y pon `justicia.proveedor` en `ollama`. `reglas` apaga la IA (también `JUSTICIA_SIN_IA=1`). Ajustes opcionales: `justicia.ollamaModelo` y `justicia.ollamaUrl` (solo se permite este PC: `localhost`, `127.0.0.1` o `[::1]`). En CPU puede tardar de 30 a 120 s.
 
 **Clave de Gemini:** vive solo en el almacén seguro del editor. Si una versión anterior la dejó en `%APPDATA%\Justicia\config.json`, se mueve sola y se borra de ese archivo.
 

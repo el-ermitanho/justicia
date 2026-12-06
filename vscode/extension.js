@@ -140,6 +140,11 @@ async function migrarClaveVieja(context) {
       "usa la variable GEMINI_API_KEY o Ollama (proveedor=ollama).");
   } else if (r.motivo) {
     salida.appendLine("No pude mover la clave al almacén seguro: " + r.motivo + " (se deja el archivo como estaba).");
+    // el conflicto de claves se avisa una sola vez; los demás problemas, en cada arranque hasta que se arreglen
+    if (!r.conflicto || !context.globalState.get("justicia.avisoClaveDistinta")) {
+      if (r.conflicto) await context.globalState.update("justicia.avisoClaveDistinta", true);
+      vscode.window.showWarningMessage("⚖ La Justicia: " + r.motivo + (r.conflicto ? " Si la del archivo ya no sirve, bórrala a mano de ese archivo; si es la buena, usa «Configurar clave de Gemini»." : ""));
+    }
   }
 }
 
@@ -147,7 +152,7 @@ async function migrarClaveVieja(context) {
 function motor() {
   const c = config();
   return {
-    proveedor: c.get("proveedor") === "ollama" ? "ollama" : "gemini",
+    proveedor: ["ollama", "reglas"].includes(c.get("proveedor")) ? c.get("proveedor") : "gemini",
     modelo: c.get("modelo") || J.MODELO_POR_DEFECTO,
     ollamaUrl: c.get("ollamaUrl") || J.OLLAMA_URL_POR_DEFECTO,
     ollamaModelo: c.get("ollamaModelo") || J.OLLAMA_MODELO_POR_DEFECTO,

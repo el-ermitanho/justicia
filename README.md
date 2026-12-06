@@ -30,13 +30,15 @@ Antes de cada commit, La Justicia revisa **lo que vas a subir** y te **propone e
 3. En VS Code / Kiro: **Ajustes → La Justicia → Proveedor → `ollama`** (`justicia.proveedor`). Opcionales: `justicia.ollamaModelo` (por defecto `qwen3.5:4b`) y `justicia.ollamaUrl` (por defecto `http://localhost:11434`).
 4. Para los ganchos de git (Visual Studio, terminal): `node nucleo/justicia.js configurar proveedor=ollama` (también acepta `ollamaModelo=…` y `ollamaUrl=…`).
 
+**Apagar la IA:** `justicia.proveedor = reglas` (o `node nucleo/justicia.js configurar proveedor=reglas`) o la variable de entorno `JUSTICIA_SIN_IA=1`: el mensaje se arma solo con reglas simples y no se llama a ningún motor. En los ganchos de git, Ollama espera como máximo 30 s para no colgar `git commit` (en la extensión espera hasta 180 s).
+
 Por seguridad, `ollamaUrl` solo puede apuntar a **este PC** (`localhost`, `127.0.0.1` o `[::1]`, con `http`). Con otra dirección se rechaza, porque tu código saldría de tu equipo. Si Ollama no responde, verás «abre la app de Ollama» y el mensaje se arma con reglas.
 
 ## Dónde se guarda la clave de Gemini
 
 - **VS Code / Kiro:** solo en el **almacén seguro del editor** (*Ctrl+Shift+P → La Justicia: Configurar clave de Gemini*). Ya no se escribe en ningún archivo.
 - **Ganchos de git y terminal** (corren fuera del editor y no pueden usar ese almacén): la variable de entorno `GEMINI_API_KEY`, o Ollama.
-- Si una versión anterior dejó la clave en `%APPDATA%\Justicia\config.json`, la extensión (0.2.0) la pasa sola al almacén seguro, la quita del archivo y te avisa una vez. Ese archivo ahora solo guarda ajustes sin secretos (`modelo`, `proveedor`, `ollamaUrl`, `ollamaModelo`).
+- Si una versión anterior dejó la clave en `%APPDATA%\Justicia\config.json`, la extensión (0.2.0) la pasa sola al almacén seguro, la quita del archivo y te avisa una vez. Si dejaste una clave antigua en ese archivo y nunca abres el editor, el CLI y los ganchos la siguen usando pero te avisan en cada uso (sin mostrarla) de que sigue en texto plano. Ese archivo ahora solo guarda ajustes sin secretos (`modelo`, `proveedor`, `ollamaUrl`, `ollamaModelo`).
 
 ## Dónde funciona
 

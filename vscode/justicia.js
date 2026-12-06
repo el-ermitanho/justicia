@@ -9,6 +9,7 @@
  *   node justicia.js desinstalar [--global]
  *   node justicia.js configurar campo=valor ...   guarda ajustes (proveedor, modelo, ollamaUrl, ollamaModelo); nunca claves
  *
+ * Sin IA: proveedor=reglas en la configuración, o la variable JUSTICIA_SIN_IA=1.
  * Motores: Gemini (por defecto; la clave viene de la variable GEMINI_API_KEY o del almacén seguro del editor)
  * u Ollama local (sin clave, nada sale de tu PC).
  *
@@ -24,7 +25,8 @@ const path = require("path");
 
 const MODELO_POR_DEFECTO = "gemini-3.5-flash-lite";
 const MAX_DIFF = 30000; // caracteres de diff que se envían a Gemini
-const PROVEEDORES = ["gemini", "ollama"];
+const PROVEEDORES = ["gemini", "ollama", "reglas"]; // "reglas" = sin IA
+const OLLAMA_TIEMPO_GANCHO_MS = 30000; // en un gancho, un Ollama lento no debe colgar `git commit`
 const OLLAMA_URL_POR_DEFECTO = "http://localhost:11434";
 const OLLAMA_MODELO_POR_DEFECTO = "qwen3.5:4b";
 const OLLAMA_TIEMPO_MS = 180000; // Ollama en CPU puede tardar de 30 a 120 s
@@ -221,12 +223,37 @@ function mensajePorReglas(cambios) {
   return tipo + alcance + ": " + que;
 }
 
-/** Texto del archivo de ajustes, sin secretos: { modelo, proveedor, ollamaUrl, ollamaModelo }. */
-function leerArchivoConfig() {
+/**
+ * Lee el archivo de ajustes. Devuelve { datos, error }: acepta BOM UTF-8 (PowerShell 5 lo agrega);
+ * si el archivo no está vacío y no se puede entender, `error` explica qué pasó y `datos` es {}.
+ */
+function leerArchivoConfigEstricto() {
+  const ruta = rutaConfig();
+  let texto;
+  try { texto = fs.readFileSync(ruta, "utf8"); } catch (e) { return { datos: {}, error: null }; } // sin archivo
+  texto = texto.replace(/^\uFEFF/, "");
+  if (!texto.trim()) return { datos: {}, error: null };
   try {
-    const c = JSON.parse(fs.readFileSync(rutaConfig(), "utf8"));
-    return c && typeof c === "object" && !Array.isArray(c) ? c : {};
-  } catch (e) { return {}; }
+    const c = JSON.parse(texto);
+    if (c && typeof c === "object" && !Array.isArray(c)) return { datos: c, error: null };
+  } catch (e) { /* cae abajo */ }
+  return { datos: {}, error: "No pude leer " + ruta + " (no es un JSON válido). No lo toqué: corrígelo o bórralo a mano." };
+}
+
+/** Texto del archivo de ajustes, sin secretos: { modelo, proveedor, ollamaUrl, ollamaModelo }. */
+function leerArchivoConfig() { return leerArchivoConfigEstricto().datos; }
+
+/** Escribe el JSON de forma atómica: a un temporal en la misma carpeta y luego se renombra. */
+function escribirJsonAtomico(ruta, objeto) {
+  fs.mkdirSync(path.dirname(ruta), { recursive: true });
+  const tmp = ruta + "." + process.pid + ".tmp";
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(objeto, null, 2));
+    fs.renameSync(tmp, ruta);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (e2) { /* no existía */ }
+    throw e;
+  }
 }
 
 /**
@@ -247,6 +274,12 @@ function leerConfig() {
   };
 }
 
+/** Aviso (sin mostrar la clave) cuando se usa una clave que sigue en texto plano en config.json. */
+function avisoClaveHeredada(conf) {
+  if (conf.proveedor !== "gemini" || process.env.GEMINI_API_KEY || !conf.claveHeredada) return "";
+  return "⚖  Tu clave de Gemini sigue en texto plano en " + rutaConfig() + ": abre VS Code con La Justicia 0.2.0 para moverla, o usa GEMINI_API_KEY u Ollama.";
+}
+
 function rutaConfig() {
   const base = process.env.APPDATA || path.join(os.homedir(), ".config");
   return path.join(base, "Justicia", "config.json");
@@ -255,26 +288,35 @@ function rutaConfig() {
 /** Guarda ajustes sin secretos (mezcla con lo que ya había). Nunca escribe `clave`. */
 function guardarConfig(campos) {
   const ruta = rutaConfig();
-  const nuevo = Object.assign(leerArchivoConfig(), campos || {});
+  const actual = leerArchivoConfigEstricto();
+  if (actual.error) throw new Error(actual.error); // no se sobrescribe un archivo que no se entiende
+  const nuevo = Object.assign(actual.datos, campos || {});
   delete nuevo.clave;
-  fs.mkdirSync(path.dirname(ruta), { recursive: true });
-  fs.writeFileSync(ruta, JSON.stringify(nuevo, null, 2));
+  escribirJsonAtomico(ruta, nuevo);
   return ruta;
 }
 
 /**
  * Mueve la clave de Gemini del archivo de ajustes al almacén seguro del editor y la borra del archivo,
  * conservando los demás campos. almacen = { leer: async () => clave|undefined, guardar: async (clave) => void }.
- * Solo borra del archivo si la clave quedó de verdad en el almacén. Devuelve { migrada, motivo? }.
+ * Solo borra del archivo si el almacén devuelve EXACTAMENTE esa clave. Si el almacén ya tenía otra distinta,
+ * no se pisa ni se borra nada: se conservan las dos y se devuelve { migrada:false, conflicto:true } para avisar.
+ * Devuelve { migrada, conflicto?, motivo? } (nunca incluye la clave).
  */
 async function migrarClaveAlmacenSeguro(almacen) {
-  const c = leerArchivoConfig();
+  const leido = leerArchivoConfigEstricto();
+  if (leido.error) return { migrada: false, motivo: leido.error };
+  const c = leido.datos;
   if (typeof c.clave !== "string" || !c.clave) return { migrada: false };
   try {
-    if (!(await almacen.leer())) await almacen.guardar(c.clave);
-    if ((await almacen.leer()) === undefined) return { migrada: false, motivo: "el almacén seguro no guardó la clave" };
+    const previa = await almacen.leer();
+    if (previa && previa !== c.clave) {
+      return { migrada: false, conflicto: true, motivo: "El almacén seguro ya tiene una clave distinta de la que hay en config.json; no toqué ninguna." };
+    }
+    if (!previa) await almacen.guardar(c.clave);
+    if ((await almacen.leer()) !== c.clave) return { migrada: false, motivo: "el almacén seguro no guardó la clave" };
     delete c.clave;
-    fs.writeFileSync(rutaConfig(), JSON.stringify(c, null, 2));
+    escribirJsonAtomico(rutaConfig(), c);
     return { migrada: true };
   } catch (e) {
     return { migrada: false, motivo: e.message };
@@ -352,6 +394,7 @@ async function sugerirConOllama(cambios, o, respaldo) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(p.cuerpo),
+      redirect: "error", // un 3xx no puede llevar el diff a otro host
       signal: control.signal,
     });
     if (!r.ok) {
@@ -378,6 +421,7 @@ async function sugerirMensaje(cambios, opciones) {
   const o = opciones || {};
   const respaldo = mensajePorReglas(cambios);
   if (!cambios.archivos.length) return { mensaje: "", fuente: "nada", aviso: "No hay cambios en staging." };
+  if (o.proveedor === "reglas" || process.env.JUSTICIA_SIN_IA === "1") return { mensaje: respaldo, fuente: "reglas", aviso: null };
   if (o.proveedor === "ollama") return sugerirConOllama(cambios, o, respaldo);
   if (!o.clave) return { mensaje: respaldo, fuente: "reglas", aviso: "Sin clave de Gemini (usa la variable GEMINI_API_KEY, o Ollama: proveedor=ollama): mensaje armado con reglas." };
   const hacerFetch = o.fetch || globalThis.fetch;
@@ -495,6 +539,8 @@ async function principal(args) {
   if (cmd === "sugerir") {
     const cambios = cambiosEnStaging(cwd);
     const r = await sugerirMensaje(cambios, conf);
+    const heredada = avisoClaveHeredada(conf);
+    if (heredada) process.stderr.write(heredada + "\n");
     if (r.aviso) process.stderr.write("⚖  " + r.aviso + "\n");
     process.stdout.write(r.mensaje + "\n");
     if (args.includes("--copiar") && r.mensaje && copiarAlPortapapeles(r.mensaje)) process.stderr.write("⚖  Copiado al portapapeles.\n");
@@ -508,7 +554,9 @@ async function principal(args) {
     const sinComentarios = actual.split("\n").filter((l) => !l.startsWith("#")).join("\n").trim();
     if (sinComentarios) return 0;
     const cambios = cambiosEnStaging(cwd);
-    const r = await sugerirMensaje(cambios, conf);
+    const r = await sugerirMensaje(cambios, Object.assign({}, conf, { tiempoMs: OLLAMA_TIEMPO_GANCHO_MS }));
+    const heredada = avisoClaveHeredada(conf);
+    if (heredada) process.stderr.write(heredada + "\n");
     const avisos = revisar(cambios);
     const notas = ["# ⚖ Mensaje sugerido por La Justicia (" + (r.fuente === "gemini" ? "Gemini" : r.fuente === "ollama" ? "Ollama" : "reglas") + "). Edítalo si quieres."];
     if (r.aviso) notas.push("# " + r.aviso);
@@ -539,9 +587,9 @@ async function principal(args) {
       campos[m[1]] = m[2];
     }
     if (!Object.keys(campos).length) { console.log("Nada que guardar. Ejemplo: node justicia.js configurar proveedor=ollama"); return 1; }
-    if (campos.proveedor && !PROVEEDORES.includes(campos.proveedor)) { console.log("proveedor debe ser gemini u ollama."); return 1; }
+    if (campos.proveedor && !PROVEEDORES.includes(campos.proveedor)) { console.log("proveedor debe ser gemini, ollama o reglas (sin IA)."); return 1; }
     if (campos.ollamaUrl) { const v = validarUrlOllama(campos.ollamaUrl); if (!v.ok) { console.log(v.motivo); return 1; } }
-    console.log("⚖  Ajustes guardados en " + guardarConfig(campos));
+    try { console.log("⚖  Ajustes guardados en " + guardarConfig(campos)); } catch (e) { console.log(e.message); return 1; }
     return 0;
   }
   console.log([
@@ -556,9 +604,9 @@ async function principal(args) {
   return 0;
 }
 
-module.exports = { usarGit, cambiosEnStaging, revisar, ocultarSecretos, mensajePorReglas, sugerirMensaje, leerConfig, leerArchivoConfig, guardarConfig,
+module.exports = { usarGit, cambiosEnStaging, revisar, ocultarSecretos, mensajePorReglas, sugerirMensaje, leerConfig, leerArchivoConfig, leerArchivoConfigEstricto, avisoClaveHeredada, guardarConfig,
   migrarClaveAlmacenSeguro, validarUrlOllama, peticionOllama, instalar, desinstalar, textoAvisos, raizRepo, rutaConfig, MODELO_POR_DEFECTO,
-  OLLAMA_URL_POR_DEFECTO, OLLAMA_MODELO_POR_DEFECTO };
+  OLLAMA_URL_POR_DEFECTO, OLLAMA_MODELO_POR_DEFECTO, OLLAMA_TIEMPO_GANCHO_MS };
 
 if (require.main === module) {
   principal(process.argv.slice(2)).then((c) => process.exit(c), (e) => {

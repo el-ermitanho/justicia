@@ -12,7 +12,7 @@ Los ganchos corren fuera del editor, así que **no pueden usar el almacén segur
 - **Ollama (recomendado, sin clave):** `ollama pull qwen3.5:4b`, deja la app de Ollama abierta y ejecuta una vez `node nucleo\justicia.js configurar proveedor=ollama`. Solo funciona con Ollama en este PC.
 - **Gemini:** define la variable de entorno de usuario `GEMINI_API_KEY` (Configuración de Windows → Variables de entorno) y **reinicia Visual Studio** para que la herede. La clave ya no se guarda en `config.json`.
 
-Sin ninguna de las dos, el mensaje se arma con reglas simples.
+Sin ninguna de las dos, el mensaje se arma con reglas simples. Para apagar la IA a propósito: `node nucleo\justicia.js configurar proveedor=reglas` o la variable `JUSTICIA_SIN_IA=1`. En los ganchos, Ollama espera como máximo 30 s para no colgar el commit.
 
 ## Botón «La Justicia: sugerir mensaje»
 
