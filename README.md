@@ -40,6 +40,17 @@ Por seguridad, `ollamaUrl` solo puede apuntar a **este PC** (`localhost`, `127.0
 - **Ganchos de git y terminal** (corren fuera del editor y no pueden usar ese almacén): la variable de entorno `GEMINI_API_KEY`, o Ollama.
 - Si una versión anterior dejó la clave en `%APPDATA%\Justicia\config.json`, la extensión (0.2.0) la pasa sola al almacén seguro, la quita del archivo y te avisa una vez. Si dejaste una clave antigua en ese archivo y nunca abres el editor, el CLI y los ganchos la siguen usando pero te avisan en cada uso (sin mostrarla) de que sigue en texto plano. Ese archivo ahora solo guarda ajustes sin secretos (`modelo`, `proveedor`, `ollamaUrl`, `ollamaModelo`).
 
+## Con XXI · El Mundo
+
+Si el repositorio usa [El Mundo](https://github.com/el-ermitanho/el-mundo) (validación local antes del push), La Justicia muestra su estado **para lo que está en staging**, como comentario en el mensaje sugerido y en `revisar`:
+
+```
+# 🌍 El Mundo: ✅ VERDE — pipeline → develop (dev) [árbol 1a2b3c4]
+#    · pipeline → develop (dev): VERDE · 2026-12-14 15:20 UTC
+```
+
+Si lo que vas a commitear no es lo que El Mundo validó, dice «SIN VALIDAR». Solo informa: nunca bloquea. El motor se encuentra con `~/.elmundo/motor.json` (lo deja el instalador de El Mundo, 0.3.0 o más nuevo) o con la variable `ELMUNDO_CLI`; `JUSTICIA_SIN_ELMUNDO=1` lo apaga. En la extensión aparece al revisar a pedido (no en cada cambio, para no frenar el editor).
+
 ## Dónde funciona
 
 | | Avisos | Mensaje sugerido |
@@ -55,7 +66,7 @@ Por seguridad, `ollamaUrl` solo puede apuntar a **este PC** (`localhost`, `127.0
    - instala los ganchos de git para **todos tus repositorios**,
    - te pregunta si quieres usar **Ollama** para los ganchos (la clave de Gemini ya no se guarda en archivos: ver arriba),
    - instala la extensión en **VS Code** y **Kiro** si los encuentra.
-3. Si no encontró VS Code o Kiro: en el editor, **Extensiones → ··· → Instalar desde VSIX…** → `dist\la-justicia-0.1.0.vsix`.
+3. Si no encontró VS Code o Kiro: en el editor, **Extensiones → ··· → Instalar desde VSIX…** → `dist\la-justicia-0.3.0.vsix`.
 
 En la extensión, la clave de Gemini se pone con **Ctrl+Shift+P → La Justicia: Configurar clave de Gemini** (queda cifrada en el editor).
 
@@ -84,6 +95,6 @@ node nucleo/justicia.js configurar proveedor=ollama   guarda ajustes (sin claves
 
 ## Estado
 
-Versión 0.2.0 (6 dic 2026): clave de Gemini solo en almacén seguro y Ollama opcional. Probado: 78 comprobaciones con repositorios de git reales (avisos, mensajes, ganchos con commits de verdad; Gemini y Ollama simulados, incluido un Ollama falso en localhost para el gancho). Falta la prueba en tu PC con Gemini real, Ollama real, VS Code, Kiro y Visual Studio. El paquete `dist/*.vsix` sigue siendo el 0.1.0 hasta que lo vuelvas a empaquetar (`vsce package` dentro de `vscode/`).
+Versión 0.3.0 (14 dic 2026): estado de El Mundo en el mensaje sugerido y en `revisar` (111 comprobaciones). Versión 0.2.0 (6 dic 2026): clave de Gemini solo en almacén seguro y Ollama opcional. Probado: 78 comprobaciones con repositorios de git reales (avisos, mensajes, ganchos con commits de verdad; Gemini y Ollama simulados, incluido un Ollama falso en localhost para el gancho). Falta la prueba en tu PC con Gemini real, Ollama real, VS Code, Kiro y Visual Studio. El paquete `dist/la-justicia-0.3.0.vsix` ya lleva todo lo anterior (también el ícono nuevo).
 
 Ilustraciones propias en estilo duotono · azul noche `#1f2a5c` y durazno `#f4a582`.

@@ -2,7 +2,7 @@
   "name": "la-justicia",
   "displayName": "XI · La Justicia — revisa tu commit",
   "description": "Antes de cada commit revisa lo que vas a subir (claves, archivos sensibles, restos de depuración, conflictos) y te propone el mensaje con Gemini o con Ollama local. Nunca bloquea.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "davidsant7e",
   "license": "MIT",
   "icon": "media/icono.png",

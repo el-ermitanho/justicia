@@ -302,6 +302,41 @@ function repo() {
   fs.rmSync(appdata, { recursive: true, force: true });
 
   for (const d of [r, l, h, p, q]) fs.rmSync(d.dir, { recursive: true, force: true });
+  // ---------- XXI · El Mundo: estado en la nota del commit ----------
+  {
+    const m = repo();
+    m.escribir("a.js", "const x = 1;\n");
+    m.g("add", "-A");
+    const arbol = m.g("write-tree").trim();
+    const falso = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "elmundo-falso-")), "cli.js");
+    fs.writeFileSync(falso, "const a=process.argv;const t=a[a.indexOf('--arbol')+1];" +
+      "process.stdout.write(JSON.stringify({configurado:true,estado:'verde',linea:'El Mundo: ✅ VERDE — pipeline → develop [árbol '+t.slice(0,7)+']',detalle:['pipeline → develop (dev): VERDE']}));");
+    const antes = { cli: process.env.ELMUNDO_CLI, sin: process.env.JUSTICIA_SIN_ELMUNDO };
+    process.env.ELMUNDO_CLI = falso;
+    const n = J.estadoElMundo(m.dir);
+    check(n && n.estado === "verde" && n.linea.includes(arbol.slice(0, 7)), "El Mundo recibe el árbol del índice: " + JSON.stringify(n));
+    const msg = path.join(m.dir, ".git", "COMMIT_EDITMSG");
+    fs.writeFileSync(msg, "");
+    spawnSync(process.execPath, [path.join(__dirname, "..", "nucleo", "justicia.js"), "gancho-mensaje", msg], { cwd: m.dir, env: Object.assign({}, process.env, { JUSTICIA_SIN_IA: "1" }) });
+    const texto = fs.readFileSync(msg, "utf8");
+    check(/^# 🌍 El Mundo: ✅ VERDE/m.test(texto), "el mensaje sugerido trae el estado de El Mundo como comentario");
+    const rev = spawnSync(process.execPath, [path.join(__dirname, "..", "nucleo", "justicia.js"), "revisar"], { cwd: m.dir, encoding: "utf8" });
+    check(rev.stderr.includes("🌍 El Mundo: ✅ VERDE") && rev.status === 0, "revisar muestra El Mundo y no bloquea");
+    process.env.JUSTICIA_SIN_ELMUNDO = "1";
+    check(J.estadoElMundo(m.dir) === null, "JUSTICIA_SIN_ELMUNDO=1 lo apaga");
+    delete process.env.JUSTICIA_SIN_ELMUNDO;
+    fs.writeFileSync(falso, "process.exit(3)");
+    check(J.estadoElMundo(m.dir) === null, "si El Mundo falla, no pasa nada");
+    fs.writeFileSync(falso, "process.stdout.write(JSON.stringify({configurado:false}))");
+    check(J.estadoElMundo(m.dir) === null, "repo sin El Mundo: nada");
+    process.env.ELMUNDO_CLI = path.join(os.tmpdir(), "no-existe", "cli.js");
+    check(J.estadoElMundo(m.dir) === null, "motor inexistente: nada");
+    process.env.ELMUNDO_CLI = "relativo/cli.js";
+    check(J.estadoElMundo(m.dir) === null, "ruta relativa: no se usa");
+    if (antes.cli === undefined) delete process.env.ELMUNDO_CLI; else process.env.ELMUNDO_CLI = antes.cli;
+    if (antes.sin !== undefined) process.env.JUSTICIA_SIN_ELMUNDO = antes.sin;
+  }
+
   console.log("ok=" + ok + " fallos=" + fallos);
   process.exit(fallos ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
