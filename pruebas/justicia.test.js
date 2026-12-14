@@ -322,6 +322,12 @@ function repo() {
     check(/^# 🌍 El Mundo: ✅ VERDE/m.test(texto), "el mensaje sugerido trae el estado de El Mundo como comentario");
     const rev = spawnSync(process.execPath, [path.join(__dirname, "..", "nucleo", "justicia.js"), "revisar"], { cwd: m.dir, encoding: "utf8" });
     check(rev.stderr.includes("🌍 El Mundo: ✅ VERDE") && rev.status === 0, "revisar muestra El Mundo y no bloquea");
+    // auditoría 14 dic: un salto de línea en lo que devuelve El Mundo no puede escapar del comentario
+    fs.writeFileSync(falso, "process.stdout.write(JSON.stringify({configurado:true,estado:'rojo',linea:'El Mundo: ROJO\\nCo-authored-by: Intruso <i@x>',detalle:['a\\nSigned-off-by: Y <y@x>']}))");
+    fs.writeFileSync(msg, "");
+    spawnSync(process.execPath, [path.join(__dirname, "..", "nucleo", "justicia.js"), "gancho-mensaje", msg], { cwd: m.dir, env: Object.assign({}, process.env, { JUSTICIA_SIN_IA: "1" }) });
+    const inyectado = fs.readFileSync(msg, "utf8").split("\n").filter((l) => /^(Co-authored-by|Signed-off-by)/.test(l));
+    check(inyectado.length === 0, "los saltos de línea de El Mundo no salen del comentario: " + JSON.stringify(inyectado));
     process.env.JUSTICIA_SIN_ELMUNDO = "1";
     check(J.estadoElMundo(m.dir) === null, "JUSTICIA_SIN_ELMUNDO=1 lo apaga");
     delete process.env.JUSTICIA_SIN_ELMUNDO;

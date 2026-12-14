@@ -536,7 +536,9 @@ function estadoElMundo(cwd) {
     });
     const n = JSON.parse(salida);
     if (!n || n.configurado === false || n.error || typeof n.linea !== "string") return null;
-    return { estado: String(n.estado || ""), linea: n.linea.slice(0, 300), detalle: (Array.isArray(n.detalle) ? n.detalle : []).map((d) => String(d).slice(0, 300)).slice(0, 6) };
+    // Cada línea va como comentario «# …» del mensaje del commit: sin saltos ni caracteres de control.
+    const unaLinea = (t) => String(t).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim().slice(0, 300);
+    return { estado: unaLinea(n.estado || ""), linea: unaLinea(n.linea), detalle: (Array.isArray(n.detalle) ? n.detalle : []).map(unaLinea).slice(0, 6) };
   } catch (e) { return null; }
 }
 
