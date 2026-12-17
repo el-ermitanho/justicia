@@ -111,6 +111,13 @@ function revisarYMostrar(repo, mostrarResumen) {
   if (mostrarResumen) {
     salida.clear();
     salida.appendLine(J.textoAvisos(avisos));
+    // XXI · El Mundo: solo al revisar a pedido (es una llamada externa de hasta 8 s).
+    const mundo = J.estadoElMundo(raiz);
+    if (mundo) {
+      salida.appendLine("");
+      salida.appendLine(J.textoElMundo(mundo));
+      vscode.window.setStatusBarMessage("🌍 " + mundo.linea, 8000);
+    }
     if (avisos.length) {
       vscode.window.showWarningMessage("⚖ La Justicia: " + avisos.length + " aviso(s)" + (graves ? ", " + graves + " importante(s)" : "") + ". El commit no se bloquea.",
         "Ver detalles").then((b) => { if (b) vscode.commands.executeCommand("workbench.actions.view.problems"); });

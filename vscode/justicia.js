@@ -9,6 +9,11 @@
  *   node justicia.js desinstalar [--global]
  *   node justicia.js configurar campo=valor ...   guarda ajustes (proveedor, modelo, ollamaUrl, ollamaModelo); nunca claves
  *
+ * Con XXI · El Mundo: si el repositorio usa El Mundo, «revisar» y el mensaje sugerido muestran su
+ * estado para lo que está en staging (validado en verde, en rojo o sin validar). Solo informa.
+ * El motor se encuentra con ~/.elmundo/motor.json (lo deja «elmundo registrar») o ELMUNDO_CLI;
+ * JUSTICIA_SIN_ELMUNDO=1 lo apaga.
+ *
  * Sin IA: proveedor=reglas en la configuración, o la variable JUSTICIA_SIN_IA=1.
  * Motores: Gemini (por defecto; la clave viene de la variable GEMINI_API_KEY o del almacén seguro del editor)
  * u Ollama local (sin clave, nada sale de tu PC).
@@ -497,6 +502,51 @@ function desinstalar(cwd, global) {
   return dir;
 }
 
+// ---------------------------------------------------------------- XXI · El Mundo
+
+const ELMUNDO_TIEMPO_MS = 8000; // en un gancho, El Mundo no debe colgar `git commit`
+
+/** Ruta del motor de El Mundo (cli.js) o null si no está instalado. */
+function motorElMundo() {
+  let cli = process.env.ELMUNDO_CLI || null;
+  if (!cli) {
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".elmundo", "motor.json"), "utf8"));
+      cli = m && typeof m.cli === "string" ? m.cli : null;
+    } catch (e) { cli = null; }
+  }
+  return cli && path.isAbsolute(cli) && /\.js$/.test(cli) && fs.existsSync(cli) ? cli : null;
+}
+
+/**
+ * Estado de El Mundo para lo que está en staging (el árbol del índice = el del commit que vas a hacer).
+ * Devuelve { estado, linea, detalle[] } o null si el repo no usa El Mundo o algo falla. Nunca lanza.
+ */
+function estadoElMundo(cwd) {
+  if (process.env.JUSTICIA_SIN_ELMUNDO === "1") return null;
+  const cli = motorElMundo();
+  if (!cli) return null;
+  try {
+    const raiz = raizRepo(cwd);
+    const arbol = git(["write-tree"], raiz).trim();
+    // process.execPath es node en la terminal y el editor en la extensión (ELECTRON_RUN_AS_NODE lo hace actuar como node).
+    const salida = execFileSync(process.execPath, [cli, "nota", "--arbol", arbol, "--json"], {
+      cwd: raiz, encoding: "utf8", timeout: ELMUNDO_TIEMPO_MS, stdio: ["ignore", "pipe", "ignore"],
+      env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: "1" }),
+    });
+    const n = JSON.parse(salida);
+    if (!n || n.configurado === false || n.error || typeof n.linea !== "string") return null;
+    // Cada línea va como comentario «# …» del mensaje del commit: sin saltos ni caracteres de control.
+    const unaLinea = (t) => String(t).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim().slice(0, 300);
+    return { estado: unaLinea(n.estado || ""), linea: unaLinea(n.linea), detalle: (Array.isArray(n.detalle) ? n.detalle : []).map(unaLinea).slice(0, 6) };
+  } catch (e) { return null; }
+}
+
+function textoElMundo(n) {
+  if (!n) return "";
+  return ["🌍 " + n.linea].concat(n.detalle.map((d) => "     · " + d)).join("\n");
+}
+
 // ---------------------------------------------------------------- salida en texto
 
 const ICONO = { alta: "✖", media: "▲", info: "•" };
@@ -534,6 +584,8 @@ async function principal(args) {
   if (cmd === "revisar") {
     const avisos = revisar(cambiosEnStaging(cwd));
     process.stderr.write(textoAvisos(avisos) + "\n");
+    const mundo = estadoElMundo(cwd);
+    if (mundo) process.stderr.write(textoElMundo(mundo) + "\n");
     return 0; // nunca bloquea
   }
   if (cmd === "sugerir") {
@@ -561,6 +613,11 @@ async function principal(args) {
     const notas = ["# ⚖ Mensaje sugerido por La Justicia (" + (r.fuente === "gemini" ? "Gemini" : r.fuente === "ollama" ? "Ollama" : "reglas") + "). Edítalo si quieres."];
     if (r.aviso) notas.push("# " + r.aviso);
     for (const a of avisos) notas.push("# " + ICONO[a.gravedad] + " " + a.archivo + (a.linea ? ":" + a.linea : "") + " — " + a.mensaje);
+    const mundo = estadoElMundo(cwd);
+    if (mundo) {
+      notas.push("# 🌍 " + mundo.linea);
+      for (const d of mundo.detalle) notas.push("#    · " + d);
+    }
     fs.writeFileSync(archivo, r.mensaje + "\n\n" + notas.join("\n") + "\n" + actual);
     return 0;
   }
@@ -605,7 +662,7 @@ async function principal(args) {
 }
 
 module.exports = { usarGit, cambiosEnStaging, revisar, ocultarSecretos, mensajePorReglas, sugerirMensaje, leerConfig, leerArchivoConfig, leerArchivoConfigEstricto, avisoClaveHeredada, guardarConfig,
-  migrarClaveAlmacenSeguro, validarUrlOllama, peticionOllama, instalar, desinstalar, textoAvisos, raizRepo, rutaConfig, MODELO_POR_DEFECTO,
+  migrarClaveAlmacenSeguro, validarUrlOllama, estadoElMundo, motorElMundo, textoElMundo, peticionOllama, instalar, desinstalar, textoAvisos, raizRepo, rutaConfig, MODELO_POR_DEFECTO,
   OLLAMA_URL_POR_DEFECTO, OLLAMA_MODELO_POR_DEFECTO, OLLAMA_TIEMPO_GANCHO_MS };
 
 if (require.main === module) {
