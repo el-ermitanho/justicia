@@ -21,6 +21,10 @@ function repo() {
 }
 
 (async () => {
+  // La extensión lleva una copia del motor: si se olvida copiarla, publica una versión vieja.
+  const motor = (r) => fs.readFileSync(path.join(__dirname, "..", r), "utf8").replace(/\r\n/g, "\n");
+  check(motor("nucleo/justicia.js") === motor("vscode/justicia.js"), "vscode/justicia.js es igual a nucleo/justicia.js (cópialo)");
+
   // ---------- avisos ----------
   const r = repo();
   r.escribir("src/app.js", "const a = 1;\nconsole.log(a);\nconst api_key = \"abcdef1234567890\";\n// TODO: mejorar\n");

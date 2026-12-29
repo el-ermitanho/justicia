@@ -1,0 +1,30 @@
+# Pruebas del motor con repositorios de git reales, en Linux y Windows. No publica nada.
+name: pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: git para las pruebas
+        run: |
+          git config --global user.name "pruebas"
+          git config --global user.email "pruebas@ejemplo.test"
+      - run: node pruebas/justicia.test.js
