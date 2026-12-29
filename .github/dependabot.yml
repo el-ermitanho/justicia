@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Un solo PR mensual con todas las acciones (evita decenas de PR sueltos).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "CI"
+    groups:
+      acciones:
+        patterns: ["*"]
